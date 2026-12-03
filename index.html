@@ -353,7 +353,7 @@
     <ul>
       <li>한 사람이 <b>방 만들기</b>를 누르고 방 코드를 친구에게 알려 줍니다. 친구는 같은 페이지에서 코드를 입력하고 <b>참가</b>를 누릅니다.</li>
       <li>판마다 흑과 백이 번갈아 바뀝니다. 첫 판은 방을 만든 사람이 흑입니다.</li>
-      <li>시간은 각자의 기기에서 상대의 수를 받은 순간부터 잽니다. 내 시간이 끝나면 내 기기가 시간패를 알리고, 연결이 끊겨 알리지 못하면 상대 기기가 3초 여유를 두고 판정합니다. 상대가 방에 없을 때는 시간이 멈춥니다.</li>
+      <li>시간은 각자의 기기에서 상대의 수를 받은 순간부터 잽니다. 내 시간이 끝나면 내 기기가 시간패를 알리고, 연결이 끊겨 알리지 못하면 상대 기기가 5초 여유를 두고 판정합니다. 상대가 방에 없을 때는 시간이 멈춥니다.</li>
       <li>무르기는 상대가 <b>수락</b>해야 됩니다. 새 게임과 판 크기·규칙 변경은 두 사람 모두에게 적용됩니다.</li>
       <li>세 번째로 들어온 사람부터는 관전만 할 수 있습니다.</li>
       <li>웹 주소로 연 경우: <b>초대 링크 복사</b>를 눌러 친구에게 보내면 됩니다. 계정이 필요 없고 두 브라우저가 직접 연결됩니다.</li>
@@ -950,7 +950,18 @@ function showResult() {
 }
 function hideResult() { $('result').classList.remove('show'); }
 
-$('newBtn').onclick = newGame;
+let newArm = 0, newArmT = 0;
+$('newBtn').onclick = () => {
+  if (S.mode === 'online' && NET.room && NET.st && moves.length && !over && Date.now() - newArm > 3000) {
+    newArm = Date.now();
+    $('newBtn').textContent = '한 번 더 누르면 새 게임';
+    clearTimeout(newArmT); newArmT = setTimeout(() => { $('newBtn').textContent = '새 게임'; }, 3000);
+    toast('진행 중인 판이 두 사람 모두에게서 지워집니다');
+    return;
+  }
+  newArm = 0; clearTimeout(newArmT); $('newBtn').textContent = '새 게임';
+  newGame();
+};
 $('undoBtn').onclick = undo;
 $('resNew').onclick = newGame;
 $('resClose').onclick = hideResult;
@@ -1013,10 +1024,16 @@ const cloneSt = st => ({ gid: st.gid, ver: st.ver, size: st.size, rule: st.rule,
 
 function publish() {
   if (!NET.room) return;
-  NET.room.presence({ seat: NET.seat, name: myName(), st: NET.st, undoReq: NET.myReq, undoDeny: NET.deny }).catch(() => {});
+  saveRoom();
+  NET.room.presence({ seat: NET.seat, name: cleanName($('nickInput').value), st: NET.st, undoReq: NET.myReq, undoDeny: NET.deny }).catch(() => {});
 }
 
-function applyState(st) {
+function applyState(st, fromPeer) {
+  const prev = NET.st;
+  if (fromPeer && prev) {
+    if (st.gid > prev.gid) toast('상대가 새 게임을 시작했습니다');
+    else if (st.gid === prev.gid && st.moves.length < prev.moves.length && !st.to) toast('무르기가 반영되었습니다');
+  }
   const wasOver = !!over, prevKey = NET.st ? NET.st.gid + ':' + NET.st.ver : '';
   NET.st = st;
   if (NET.myReq && (NET.myReq.gid !== st.gid || NET.myReq.ver !== st.ver)) NET.myReq = null;
@@ -1081,7 +1098,9 @@ function onPeersChange(ch) {
   // 같은 자리를 두 사람이 잡았으면 peer 라벨이 작은 쪽이 갖는다
   if (NET.seat) {
     const clash = seatPeer(NET.seat);
-    if (clash && String(clash.peer) < NET.me) {
+    // 같은 자리를 두 사람이 잡았으면: 새로고침으로 자리를 복원한 쪽이 양보, 아니면 peer 라벨이 큰 쪽이 양보
+    if (clash && (NET.seatRestored || String(clash.peer) < NET.me)) {
+      NET.seatRestored = false;
       const o = otherSeat(NET.seat);
       NET.seat = seatPeer(o) ? null : o;
       publish();
@@ -1096,7 +1115,7 @@ function onPeersChange(ch) {
   }
   if (best) {
     const c = NET.st ? cmpSt(best, NET.st) : 1;
-    if (c > 0 || (c === 0 && bestPeer < NET.me && JSON.stringify(best) !== JSON.stringify(NET.st))) applyState(cloneSt(best));
+    if (c > 0 || (c === 0 && bestPeer < NET.me && JSON.stringify(best) !== JSON.stringify(NET.st))) applyState(cloneSt(best), true);
   }
   // 상대가 거절했으면 알림
   const o = opponent();
@@ -1107,6 +1126,25 @@ function onPeersChange(ch) {
   render();
 }
 
+// 방별 마지막 상태를 이 기기에 저장: 새로고침·재접속해도 판과 내 자리가 그대로 돌아온다
+const roomKey = code => 'omok-room-' + code;
+// 판 상태는 localStorage(가장 앞선 상태가 이기므로 탭끼리 공유돼도 안전), 내 자리는 탭별 sessionStorage에 둔다
+function saveRoom() {
+  if (!NET.code || !NET.st) return;
+  try { localStorage.setItem(roomKey(NET.code), JSON.stringify({ st: NET.st, t: Date.now() })); } catch {}
+  try { if (NET.seat) sessionStorage.setItem(roomKey(NET.code), NET.seat); } catch {}
+}
+function loadRoom(code) {
+  let st = null, seat = null;
+  try {
+    const v = JSON.parse(localStorage.getItem(roomKey(code)));
+    if (v && Date.now() - v.t < 12 * 3600e3 && validSt(v.st)) st = v.st;
+  } catch {}
+  try { const x = sessionStorage.getItem(roomKey(code)); if (x === 'a' || x === 'b') seat = x; } catch {}
+  return st || seat ? { st, seat } : null;
+}
+const freshSt = () => ({ gid: 0, ver: 0, size: S.size, rule: S.rule, moves: [], tl: S.tl, to: null, score: { a: 0, b: 0 } });
+
 async function joinRoom(code, create) {
   if (!NET.api) { toast('온라인 연결을 사용할 수 없습니다'); return; }
   code = String(code || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8);
@@ -1115,29 +1153,40 @@ async function joinRoom(code, create) {
   let room;
   try { room = await NET.api.join('omok-' + code); }
   catch (e) { toast(NET.kind === 'p2p' ? '연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요' : '방에 들어가지 못했습니다. 잠시 후 다시 시도해 주세요'); return; }
-  NET.room = room; NET.code = code; NET.seat = create ? 'a' : null; NET.myReq = null; NET.deny = null; NET.peers = [];
-  NET.st = create ? { gid: 0, ver: 0, size: S.size, rule: S.rule, moves: [], tl: S.tl, to: null, score: { a: 0, b: 0 } } : null;
+  const saved = create ? null : loadRoom(code);
+  NET.room = room; NET.code = code; NET.myReq = null; NET.deny = null; NET.peers = []; NET.connSince = 0;
+  NET.seat = create ? 'a' : (saved && saved.seat) || null;
+  NET.seatRestored = !!NET.seat && !create;
+  NET.st = create ? freshSt() : (saved && saved.st ? cloneSt(saved.st) : null);
   if (S.mode !== 'online') { S.mode = 'online'; persist(); }
   NET.unsub.push(
     room.onPeers(onPeersChange, () => {}),
-    room.onConnection(c => { NET.connected = c; render(); }, () => {})
+    room.onConnection(c => { NET.connected = c; NET.connSince = c ? Date.now() : 0; render(); }, () => {})
   );
   try { location.hash = 'r-' + code; } catch {}
   if (NET.st) applyState(NET.st); else { loadGame([]); publish(); render(); }
-  // 참가자는 다른 사람들의 상태가 도착할 때까지 잠깐 기다렸다가 자리를 고른다
-  clearTimeout(NET.seatTimer);
-  NET.seatTimer = setTimeout(() => {
-    if (NET.room !== room) return;
+  // 참가자는 연결된 뒤 2초 동안 다른 사람들의 상태를 기다렸다가 자리를 고른다.
+  // 연결이 늦어도 빈 판을 새로 만들지 않는다 (예전에는 1.5초 뒤 빈 판을 만들어 진행 중인 판이 사라졌다).
+  clearInterval(NET.seatTimer);
+  NET.seatPending = !create;
+  if (!create) NET.seatTimer = setInterval(() => {
+    if (NET.room !== room) { clearInterval(NET.seatTimer); return; }
+    if (!NET.connected) return;
+    // 다른 사람의 판 상태를 받았으면 바로, 아무도 없으면 연결 2초 뒤에 자리를 정한다
+    const heard = others().some(p => validSt(p.presence.st));
+    if (!heard && Date.now() - NET.connSince < 2000) return;
+    clearInterval(NET.seatTimer); NET.seatPending = false;
+    setTimeout(() => { if (NET.room === room) NET.seatRestored = false; }, 5000);
     if (!NET.seat) NET.seat = !seatPeer('a') ? 'a' : !seatPeer('b') ? 'b' : null;
-    if (!NET.st) applyState({ gid: 0, ver: 0, size: S.size, rule: S.rule, moves: [], tl: S.tl, to: null, score: { a: 0, b: 0 } });
+    if (!NET.st) applyState(freshSt());
     else { publish(); render(); }
-  }, create ? 0 : 1500);
+  }, 250);
 }
 async function leaveRoom() {
   const room = NET.room;
   NET.unsub.forEach(u => { try { u(); } catch {} });
-  Object.assign(NET, { room: null, code: null, seat: null, st: null, peers: [], unsub: [], myReq: null, deny: null, connected: false });
-  clearTimeout(NET.seatTimer);
+  Object.assign(NET, { room: null, code: null, seat: null, st: null, peers: [], unsub: [], myReq: null, deny: null, connected: false, seatPending: false });
+  clearInterval(NET.seatTimer);
   try { history.replaceState(null, '', location.pathname + location.search); } catch {}
   if (room) { try { await room.leave(); } catch {} }
   loadGame([]); hideResult(); render();
@@ -1179,7 +1228,8 @@ function renderOnline() {
     $('wWhite').textContent = `${NET.st.score[ws]}승`;
   }
   let state;
-  if (!NET.st) state = '방 정보를 받는 중…';
+  if (!NET.st) state = NET.connected ? '방 정보를 받는 중…' : '연결하는 중…';
+  else if (!NET.seat && (NET.seatPending || !NET.connected)) state = NET.connected ? '자리를 정하는 중…' : '연결하는 중…';
   else if (!NET.seat) state = '두 자리가 모두 찼습니다. 관전 중입니다.';
   else if (!opp_) state = '상대를 기다리는 중입니다. 방 코드를 알려 주세요.';
   else state = `${cleanName(opp_.presence.name) || '상대'} 님과 대전 중 · 판마다 흑백이 바뀝니다`;
@@ -1221,12 +1271,15 @@ function p2pApi() {
     join: name => new Promise((resolve, reject) => {
       const opts = Object.assign({ debug: 0 }, window.OMOK_PEER || {});
       const hostId = 'smartnote-' + name;
+      // gen: 재연결할 때마다 올라가는 세대 번호. 이전 세대 연결에서 늦게 오는 이벤트는 모두 무시한다.
       let peer = null, isHost = false, hostConn = null, myId = null, connected = false, closed = false, settled = false, tries = 0;
-      const conns = new Map(), hostList = new Map();
+      let gen = 0, retryTimer = 0, openTimer = 0, lastHeard = 0;
+      const conns = new Map(), hostList = new Map(), seen = new Map();
       let clientList = [], mine = {};
       const peerH = new Set(), connH = new Set();
+      const CONN = { reliable: true, serialization: 'json' };
       const ok = () => { if (!settled) { settled = true; resolve(api); } };
-      const fail = e => { if (!settled) { settled = true; closed = true; try { peer && peer.destroy(); } catch {} reject(e); } };
+      const fail = e => { if (!settled) { settled = true; shutdown(); reject(e); } };
       const setConn = c => { if (connected !== c) { connected = c; connH.forEach(h => h(c)); } };
       const snapshot = () => {
         const me = { peer: myId || 'me', sameTab: true, presence: mine };
@@ -1241,48 +1294,99 @@ function p2pApi() {
         for (const c of conns.values()) if (c.open) { try { c.send({ t: 'peers', all }); } catch {} }
         emitPeers();
       };
-      const retry = () => {
+      const drop = id => { const c = conns.get(id); conns.delete(id); hostList.delete(id); seen.delete(id); try { c && c.close(); } catch {} hostBroadcast(); };
+      const killPeer = () => { const old = peer; peer = null; hostConn = null; isHost = false; try { old && old.destroy(); } catch {} };
+      const retry = delay => {
         if (closed) return;
+        gen++; clearTimeout(retryTimer); clearTimeout(openTimer);
         setConn(false);
-        try { peer && peer.destroy(); } catch {}
-        peer = null; hostConn = null; isHost = false; conns.clear(); hostList.clear(); clientList = []; emitPeers();
-        setTimeout(() => { if (!closed) becomeHost(); }, 600 + Math.random() * 900);
+        killPeer(); conns.clear(); hostList.clear(); seen.clear(); clientList = []; emitPeers();
+        retryTimer = setTimeout(() => { if (!closed) becomeHost(); }, delay != null ? delay : 400 + Math.random() * 700);
       };
       function becomeHost() {
-        peer = new Peer(hostId, opts);
-        peer.on('open', id => { myId = id; isHost = true; tries = 0; setConn(true); hostBroadcast(); ok(); });
-        peer.on('connection', c => {
-          c.on('open', () => { conns.set(c.peer, c); hostBroadcast(); });
+        killPeer();
+        const g = ++gen, live = () => g === gen && !closed;
+        const p = peer = new Peer(hostId, opts);
+        p.on('open', id => { if (!live()) return; myId = id; isHost = true; tries = 0; setConn(true); hostBroadcast(); ok(); });
+        p.on('connection', c => {
+          if (!live()) { try { c.close(); } catch {} return; }
+          c.on('open', () => { if (!live()) return; conns.set(c.peer, c); seen.set(c.peer, Date.now()); hostBroadcast(); });
           c.on('data', m => {
+            if (!live()) return;
+            seen.set(c.peer, Date.now());
             if (m && m.t === 'p' && m.presence && typeof m.presence === 'object' && JSON.stringify(m.presence).length < 8000) {
               hostList.set(c.peer, m.presence); hostBroadcast();
             }
           });
-          c.on('close', () => { conns.delete(c.peer); hostList.delete(c.peer); hostBroadcast(); });
+          c.on('close', () => { if (live() && conns.get(c.peer) === c) drop(c.peer); });
         });
-        peer.on('disconnected', () => { if (!closed && peer && !peer.destroyed) { try { peer.reconnect(); } catch {} } });
-        peer.on('error', e => {
-          if (e.type === 'unavailable-id') { try { peer.destroy(); } catch {} becomeClient(); }
-          else if (!settled && ++tries > 3) fail(e);
+        p.on('disconnected', () => { if (live() && !p.destroyed) { try { p.reconnect(); } catch {} } });
+        p.on('error', e => {
+          if (!live()) return;
+          if (e.type === 'unavailable-id') becomeClient();        // 이미 방장이 있음 → 참가자로
+          else if (!settled && ++tries > 5) fail(e);
           else if (!isHost || !connected) retry();
         });
       }
       function becomeClient() {
-        peer = new Peer(opts);
-        peer.on('open', id => {
+        killPeer();
+        const g = ++gen, live = () => g === gen && !closed;
+        const p = peer = new Peer(opts);
+        p.on('open', id => {
+          if (!live()) return;
           myId = id;
-          hostConn = peer.connect(hostId, { reliable: true });
-          hostConn.on('open', () => { tries = 0; setConn(true); hostConn.send({ t: 'p', presence: mine }); emitPeers(); ok(); });
-          hostConn.on('data', m => {
+          const c = hostConn = p.connect(hostId, CONN);
+          clearTimeout(openTimer);
+          openTimer = setTimeout(() => { if (live() && !connected) retry(); }, 7000);
+          c.on('open', () => {
+            if (!live()) return;
+            clearTimeout(openTimer); tries = 0; lastHeard = Date.now();
+            setConn(true); try { c.send({ t: 'p', presence: mine }); } catch {}
+            emitPeers(); ok();
+          });
+          c.on('data', m => {
+            if (!live()) return;
+            lastHeard = Date.now();
             if (m && m.t === 'peers' && Array.isArray(m.all)) {
               clientList = m.all.filter(e => e && typeof e.peer === 'string' && e.presence && typeof e.presence === 'object');
               emitPeers();
             }
           });
-          hostConn.on('close', retry);
+          c.on('close', () => { if (live()) retry(); });
+          c.on('error', () => { if (live()) retry(); });
         });
-        peer.on('error', e => { if (!settled && ++tries > 3) fail(e); else retry(); });
+        p.on('error', e => { if (!live()) return; if (!settled && ++tries > 5) fail(e); else retry(); }); // 방장이 없으면 다시 방장 시도
       }
+      // 2초마다 생존 신호. 7초 동안 소식이 없으면 끊긴 것으로 보고 다시 연결한다.
+      const heartbeat = setInterval(() => {
+        if (closed) return;
+        if (!connected) return;
+        if (isHost) {
+          const now = Date.now();
+          for (const [id, t] of [...seen]) if (now - t > 7000) drop(id);
+          hostBroadcast();
+        } else if (hostConn && hostConn.open) {
+          if (Date.now() - lastHeard > 7000) retry(0);
+          else { try { hostConn.send({ t: 'p', presence: mine }); } catch {} }
+        }
+      }, 2000);
+      // 휴대폰에서 앱을 다녀오거나 네트워크가 바뀌면 바로 연결 상태를 점검한다
+      const wake = () => {
+        if (closed || document.visibilityState !== 'visible') return;
+        if (isHost) { if (peer && peer.disconnected) { try { peer.reconnect(); } catch {} } hostBroadcast(); }
+        else if (!connected || Date.now() - lastHeard > 3000) retry(0);
+        else { try { hostConn.send({ t: 'p', presence: mine }); } catch {} }
+      };
+      document.addEventListener('visibilitychange', wake);
+      window.addEventListener('online', wake);
+      function shutdown() {
+        closed = true; gen++;
+        clearTimeout(retryTimer); clearTimeout(openTimer); clearInterval(heartbeat);
+        document.removeEventListener('visibilitychange', wake);
+        window.removeEventListener('online', wake);
+        setConn(false); killPeer();
+      }
+      if (window.OMOK_PEER) window.__p2p = () => ({ isHost, connected, gen, quiet: Date.now() - lastHeard, open: !!(hostConn && hostConn.open), conns: conns.size, seen: [...seen.values()].map(t => Date.now() - t) }); // 테스트 전용
       const api = {
         presence: async patch => {
           mine = Object.assign({}, mine, patch);
@@ -1292,10 +1396,10 @@ function p2pApi() {
         },
         onPeers: h => { peerH.add(h); setTimeout(() => h({ peers: snapshot() }), 0); return () => peerH.delete(h); },
         onConnection: h => { connH.add(h); setTimeout(() => h(connected), 0); return () => connH.delete(h); },
-        leave: async () => { closed = true; setConn(false); try { peer && peer.destroy(); } catch {} },
+        leave: async () => shutdown(),
       };
       loadPeerJS().then(becomeHost, fail);
-      setTimeout(() => fail(new Error('timeout')), 20000);
+      setTimeout(() => fail(new Error('timeout')), 25000);
     }),
   };
 }
@@ -1341,7 +1445,7 @@ function bothSeated() { return !!((NET.seat || seatPeer('a')) && (NET.seat ? opp
 function timerActive() {
   if (!timeLimit() || over || !board) return false;
   if (S.mode === 'ai') return turn === S.myColor && !thinking;
-  if (S.mode === 'online') return !!(NET.room && NET.st && bothSeated());
+  if (S.mode === 'online') return !!(NET.room && NET.st && NET.connected && bothSeated());
   return true;
 }
 function declareTimeout(seat) {
@@ -1354,7 +1458,7 @@ function onTimeout(left) {
   if (S.mode === 'online') {
     if (!NET.seat) return;
     if (turn === myColor()) declareTimeout(NET.seat);
-    else if (left <= -3) declareTimeout(otherSeat(NET.seat)); // 상대 기기가 알리지 못했을 때
+    else if (left <= -5) declareTimeout(otherSeat(NET.seat)); // 상대 기기가 알리지 못했을 때 (5초 여유)
     return;
   }
   over = { winner: opp(turn), timeout: turn }; winCells = null;
