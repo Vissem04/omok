@@ -121,6 +121,13 @@
   .req.show { display: block; }
   .req .row { display: flex; gap: 8px; margin-top: 8px; }
   .req .btn { height: 34px; flex: 1; font-size: 13px; }
+  .timer { display: none; align-items: center; gap: 10px; margin-top: 12px; }
+  .timer.show { display: flex; }
+  .timer .bar { flex: 1; height: 6px; background: #efeee9; border-radius: 3px; overflow: hidden; }
+  .timer .bar i { display: block; height: 100%; width: 100%; background: var(--ink); border-radius: 3px; transition: width .25s linear; }
+  .timer span { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; min-width: 34px; text-align: right; }
+  .timer.warn .bar i { background: var(--accent); }
+  .timer.warn span { color: var(--accent); }
   .toast {
     position: absolute; left: 50%; top: 20px; transform: translate(-50%, -8px);
     background: rgba(28,28,30,.92); color: #fff; font-size: 13px; padding: 8px 14px; border-radius: 999px;
@@ -199,6 +206,7 @@
           <div class="player" id="pBlack"><span class="dot b"></span><span class="name" id="nBlack">나</span><span class="wins" id="wBlack"></span></div>
           <div class="player" id="pWhite"><span class="dot w"></span><span class="name" id="nWhite">컴퓨터</span><span class="wins" id="wWhite"></span></div>
         </div>
+        <div class="timer" id="timer" aria-live="off"><div class="bar"><i id="timerBar"></i></div><span id="timerNum">30초</span></div>
         <div class="req" id="undoReq">
           상대가 무르기를 요청했습니다.
           <div class="row"><button class="btn" id="denyUndo">거절</button><button class="btn primary" id="acceptUndo">수락</button></div>
@@ -274,6 +282,13 @@
             <button data-v="free">자유룰</button>
           </div>
         </div>
+        <div class="field">
+          <label class="lbl">시간 제한 (한 수)</label>
+          <div class="seg" data-key="tl">
+            <button data-v="30">30초</button>
+            <button data-v="0">없음</button>
+          </div>
+        </div>
         <div class="field toggle-row">
           <span>수순 번호 표시</span>
           <button class="switch" id="numSwitch" role="switch" aria-label="수순 번호 표시"></button>
@@ -282,7 +297,7 @@
           <span>금수 위치 표시</span>
           <button class="switch" id="forbSwitch" role="switch" aria-label="금수 위치 표시"></button>
         </div>
-        <div class="hint">대전 방식·내 돌·난이도·판 크기·규칙을 바꾸면 새 게임이 시작됩니다. 온라인 대전에서는 판 크기·규칙을 바꾸면 두 사람 모두 새 게임이 됩니다.</div>
+        <div class="hint">대전 방식·내 돌·난이도·판 크기·규칙·시간 제한을 바꾸면 새 게임이 시작됩니다. 온라인 대전에서는 판 크기·규칙·시간 제한을 바꾸면 두 사람 모두 새 게임이 됩니다.</div>
       </div>
     </aside>
   </div>
@@ -301,6 +316,7 @@
       <li><span class="boardSize">19×19줄</span> 판의 교차점에 흑과 백이 한 수씩 번갈아 돌을 놓습니다. <b>흑이 먼저</b> 둡니다.</li>
       <li>가로·세로·대각선 중 한 방향으로 같은 색 돌 <b>다섯 개를 연달아</b> 먼저 놓으면 이깁니다.</li>
       <li>놓은 돌은 옮기거나 들어낼 수 없습니다. 판이 가득 차면 무승부입니다.</li>
+      <li><b>시간 제한</b>(기본 30초): 한 수를 30초 안에 두지 못하면 <b>시간패</b>입니다. 남은 시간은 오른쪽 상태 칸의 막대로 보이며, 10초 이하가 되면 빨간색으로 바뀝니다. 설정에서 끌 수 있습니다.</li>
     </ul>
 
     <h4>판 크기</h4>
@@ -337,6 +353,7 @@
     <ul>
       <li>한 사람이 <b>방 만들기</b>를 누르고 방 코드를 친구에게 알려 줍니다. 친구는 같은 페이지에서 코드를 입력하고 <b>참가</b>를 누릅니다.</li>
       <li>판마다 흑과 백이 번갈아 바뀝니다. 첫 판은 방을 만든 사람이 흑입니다.</li>
+      <li>시간은 각자의 기기에서 상대의 수를 받은 순간부터 잽니다. 내 시간이 끝나면 내 기기가 시간패를 알리고, 연결이 끊겨 알리지 못하면 상대 기기가 3초 여유를 두고 판정합니다. 상대가 방에 없을 때는 시간이 멈춥니다.</li>
       <li>무르기는 상대가 <b>수락</b>해야 됩니다. 새 게임과 판 크기·규칙 변경은 두 사람 모두에게 적용됩니다.</li>
       <li>세 번째로 들어온 사람부터는 관전만 할 수 있습니다.</li>
       <li>웹 주소로 연 경우: <b>초대 링크 복사</b>를 눌러 친구에게 보내면 됩니다. 계정이 필요 없고 두 브라우저가 직접 연결됩니다.</li>
@@ -634,6 +651,7 @@ const S = {
   size: saved.size === 15 ? 15 : 19,
   showNum: !!saved.showNum,
   showForb: saved.showForb !== false,
+  tl: saved.tl === 0 ? 0 : 30,
 };
 const score = (() => { try { return JSON.parse(localStorage.getItem('omok-score')) || { win: 0, lose: 0 }; } catch { return { win: 0, lose: 0 }; } })();
 
@@ -658,6 +676,7 @@ function loadGame(list) {
     else if (moves.length === N * N) over = { winner: 0 };
     else turn = opp(turn);
   }
+  resetTimer();
 }
 function newGame() {
   if (S.mode === 'online' && NET.room && NET.st) { if (NET.seat) onlineNew(); return; }
@@ -684,6 +703,7 @@ function place(i) {
   } else {
     turn = opp(turn);
   }
+  resetTimer();
   render();
   if (over) setTimeout(showResult, 450);
   else maybeAI();
@@ -715,6 +735,7 @@ function undo() {
   }
   turn = moves.length % 2 === 0 ? BLACK : WHITE;
   over = null; winCells = null; forbCache = null;
+  resetTimer();
   hideResult();
   render();
   maybeAI();
@@ -848,7 +869,7 @@ function renderPanel() {
     dot.className = 'dot ' + (over.winner === WHITE ? 'w' : 'b');
     dot.style.visibility = over.winner ? 'visible' : 'hidden';
     $('statusText').textContent = over.winner ? `${over.winner === BLACK ? '흑' : '백'} 승리` : '무승부';
-    $('statusSub').textContent = `${moves.length}수로 종료`;
+    $('statusSub').textContent = over.timeout ? `${over.timeout === BLACK ? '흑' : '백'} 시간 초과 · ${moves.length}수` : `${moves.length}수로 종료`;
   } else {
     dot.className = 'dot ' + (turn === BLACK ? 'b' : 'w');
     dot.style.visibility = 'visible';
@@ -922,7 +943,9 @@ function showResult() {
   else if (S.mode === 'online' && NET.seat) title = w === myColor() ? '승리했습니다' : '패배했습니다';
   else title = `${w === BLACK ? '흑' : '백'} 승리`;
   $('resTitle').textContent = title;
-  $('resDesc').textContent = `${w ? (w === BLACK ? '흑' : '백') + ' 오목 완성 · ' : ''}${moves.length}수`;
+  $('resDesc').textContent = over.timeout
+    ? `${over.timeout === BLACK ? '흑' : '백'} 시간 초과 · ${moves.length}수`
+    : `${w ? (w === BLACK ? '흑' : '백') + ' 오목 완성 · ' : ''}${moves.length}수`;
   $('result').classList.add('show');
 }
 function hideResult() { $('result').classList.remove('show'); }
@@ -935,9 +958,9 @@ $('result').addEventListener('click', e => { if (e.target.id === 'result') hideR
 document.querySelectorAll('.seg').forEach(seg => seg.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   const key = seg.dataset.key;
-  const v = key === 'myColor' || key === 'level' || key === 'size' ? Number(b.dataset.v) : b.dataset.v;
+  const v = key === 'myColor' || key === 'level' || key === 'size' || key === 'tl' ? Number(b.dataset.v) : b.dataset.v;
   if (S[key] === v) return;
-  if (S.mode === 'online' && NET.room && (key === 'size' || key === 'rule')) {
+  if (S.mode === 'online' && NET.room && (key === 'size' || key === 'rule' || key === 'tl')) {
     if (!NET.seat) { toast('관전 중에는 바꿀 수 없습니다'); return; }
     S[key] = v; persist(); onlineNew(); toast('두 사람 모두 새 게임을 시작했습니다'); return;
   }
@@ -982,9 +1005,11 @@ function validSt(st) {
   const seen = new Set();
   for (const i of mv) { if (!Number.isInteger(i) || i < 0 || i >= size * size || seen.has(i)) return false; seen.add(i); }
   if (!sc || !Number.isInteger(sc.a) || !Number.isInteger(sc.b) || sc.a < 0 || sc.b < 0) return false;
+  if (st.tl !== undefined && st.tl !== 0 && st.tl !== 30) return false;
+  if (st.to !== undefined && st.to !== null && st.to !== 'a' && st.to !== 'b') return false;
   return true;
 }
-const cloneSt = st => ({ gid: st.gid, ver: st.ver, size: st.size, rule: st.rule, moves: st.moves.slice(), score: { a: st.score.a, b: st.score.b } });
+const cloneSt = st => ({ gid: st.gid, ver: st.ver, size: st.size, rule: st.rule, tl: st.tl || 0, to: st.to || null, moves: st.moves.slice(), score: { a: st.score.a, b: st.score.b } });
 
 function publish() {
   if (!NET.room) return;
@@ -995,8 +1020,12 @@ function applyState(st) {
   const wasOver = !!over, prevKey = NET.st ? NET.st.gid + ':' + NET.st.ver : '';
   NET.st = st;
   if (NET.myReq && (NET.myReq.gid !== st.gid || NET.myReq.ver !== st.ver)) NET.myReq = null;
-  S.rule = st.rule; S.size = st.size;
+  S.rule = st.rule; S.size = st.size; S.tl = st.tl || 0;
   loadGame(st.moves);
+  if (st.to && !over) {
+    over = { winner: colorOfSeat(otherSeat(st.to), st.gid), timeout: colorOfSeat(st.to, st.gid) };
+    winCells = null;
+  }
   hover = -1;
   if (!over) hideResult();
   publish();
@@ -1012,7 +1041,7 @@ function onlineMove(i) {
   applyState(st);
 }
 function onlineNew() {
-  const st = { gid: NET.st.gid + 1, ver: 0, size: S.size, rule: S.rule, moves: [], score: { ...NET.st.score } };
+  const st = { gid: NET.st.gid + 1, ver: 0, size: S.size, rule: S.rule, tl: S.tl, to: null, moves: [], score: { ...NET.st.score } };
   applyState(st);
 }
 function requestUndo() {
@@ -1033,6 +1062,7 @@ function acceptUndo() {
   const st = cloneSt(NET.st), rc = opp(myColor());
   const colorAt = n => n % 2 === 0 ? BLACK : WHITE;
   if (over && over.winner) st.score[seatOfColor(over.winner)] = Math.max(0, st.score[seatOfColor(over.winner)] - 1);
+  st.to = null;
   while (st.moves.length && colorAt(st.moves.length - 1) !== rc) st.moves.pop();
   st.moves.pop();
   st.ver++;
@@ -1086,7 +1116,7 @@ async function joinRoom(code, create) {
   try { room = await NET.api.join('omok-' + code); }
   catch (e) { toast(NET.kind === 'p2p' ? '연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요' : '방에 들어가지 못했습니다. 잠시 후 다시 시도해 주세요'); return; }
   NET.room = room; NET.code = code; NET.seat = create ? 'a' : null; NET.myReq = null; NET.deny = null; NET.peers = [];
-  NET.st = create ? { gid: 0, ver: 0, size: S.size, rule: S.rule, moves: [], score: { a: 0, b: 0 } } : null;
+  NET.st = create ? { gid: 0, ver: 0, size: S.size, rule: S.rule, moves: [], tl: S.tl, to: null, score: { a: 0, b: 0 } } : null;
   if (S.mode !== 'online') { S.mode = 'online'; persist(); }
   NET.unsub.push(
     room.onPeers(onPeersChange, () => {}),
@@ -1099,7 +1129,7 @@ async function joinRoom(code, create) {
   NET.seatTimer = setTimeout(() => {
     if (NET.room !== room) return;
     if (!NET.seat) NET.seat = !seatPeer('a') ? 'a' : !seatPeer('b') ? 'b' : null;
-    if (!NET.st) applyState({ gid: 0, ver: 0, size: S.size, rule: S.rule, moves: [], score: { a: 0, b: 0 } });
+    if (!NET.st) applyState({ gid: 0, ver: 0, size: S.size, rule: S.rule, moves: [], tl: S.tl, to: null, score: { a: 0, b: 0 } });
     else { publish(); render(); }
   }, create ? 0 : 1500);
 }
@@ -1303,8 +1333,50 @@ $('nickInput').addEventListener('input', () => { try { localStorage.setItem('omo
   else render();
 })();
 
+/* ================= 시간 제한 ================= */
+let turnStart = performance.now();
+function resetTimer() { turnStart = performance.now(); }
+const timeLimit = () => S.mode === 'online' ? (NET.st ? NET.st.tl || 0 : 0) : S.tl;
+function bothSeated() { return !!((NET.seat || seatPeer('a')) && (NET.seat ? opponent() : seatPeer('b'))); }
+function timerActive() {
+  if (!timeLimit() || over || !board) return false;
+  if (S.mode === 'ai') return turn === S.myColor && !thinking;
+  if (S.mode === 'online') return !!(NET.room && NET.st && bothSeated());
+  return true;
+}
+function declareTimeout(seat) {
+  if (!NET.st || NET.st.to || over) return;
+  const st = cloneSt(NET.st);
+  st.to = seat; st.ver++; st.score[otherSeat(seat)]++;
+  applyState(st);
+}
+function onTimeout(left) {
+  if (S.mode === 'online') {
+    if (!NET.seat) return;
+    if (turn === myColor()) declareTimeout(NET.seat);
+    else if (left <= -3) declareTimeout(otherSeat(NET.seat)); // 상대 기기가 알리지 못했을 때
+    return;
+  }
+  over = { winner: opp(turn), timeout: turn }; winCells = null;
+  if (S.mode === 'ai') { score.lose++; persist(); }
+  hover = -1;
+  render();
+  setTimeout(showResult, 300);
+}
+function tick() {
+  const tl = timeLimit(), box = $('timer');
+  if (!timerActive()) { resetTimer(); box.classList.remove('show'); return; }
+  const left = tl - (performance.now() - turnStart) / 1000;
+  box.classList.add('show');
+  box.classList.toggle('warn', left <= 10);
+  $('timerNum').textContent = `${Math.max(0, Math.ceil(left))}초`;
+  $('timerBar').style.width = `${Math.max(0, Math.min(1, left / tl)) * 100}%`;
+  if (left <= 0) onTimeout(left);
+}
+setInterval(tick, 250);
+
 // 테스트용 노출
-window.Omok = { NET, forbidden, isWin, aiMove, evaluate, get N() { return N; }, BLACK, WHITE, get state() { return { board, moves, turn, over, thinking }; }, place, newGame, S };
+window.Omok = { NET, tick, get turnStart() { return turnStart; }, set turnStart(v) { turnStart = v; }, forbidden, isWin, aiMove, evaluate, get N() { return N; }, BLACK, WHITE, get state() { return { board, moves, turn, over, thinking }; }, place, newGame, S };
 
 newGame();
 })();
